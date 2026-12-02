@@ -1,0 +1,113 @@
+# =============================================================================
+# McLane360 Customer Credits - Okta FGA authorization model (PoV)
+# =============================================================================
+# Design principles (why the model looks the way it does):
+#  1. Relationship-based: access is DERIVED from a few facts (who is a GM of
+#     which store, which store belongs to which group/brand/customer). New stores
+#     inherit access with ONE parent tuple, never per-user tuples (RQ-005).
+#  2. Persona -> capability mapping lives HERE, not in app code, so the persona
+#     catalog (RQ-004) changes by publishing a new model version, not a deploy.
+#  3. Credits is a separate capability from delivery visibility (A-005/GAP-001).
+#  4. Restrictions are explicit and WIN over grants (`but not`), because credits
+#     are money-impacting and customer rules must never be silently overridden.
+#  5. Delegation is time-boxed with a condition, so access expires without a
+#     cleanup job (RQ-003). Delegates can never delegate further.
+#  6. User ids are opaque (user:u_<immutable-id>), never emails, because some
+#     McLane users have no email (Session 2).
+# =============================================================================
+model
+  schema 1.1
+
+type user
+
+# Top of the hierarchy: McLane business units (all BUs supported, RQ-005).
+type business_unit
+  relations
+    # Cross-customer BU administrators inherit corporate-level access below.
+    define corporate: [user]
+
+# A McLane customer (e.g. a chain). Corporate users act across ALL its stores.
+type customer
+  relations
+    define parent_business_unit: [business_unit]
+    # Corporate scope is a relationship, not a per-store tuple list: new stores
+    # are covered automatically once they point at this customer.
+    define corporate: [user] or corporate from parent_business_unit
+    # Customer-wide restriction. user:* = nobody in scope may request credits;
+    # a specific user = just that person is blocked. Both win over any grant.
+    define credits_blocked: [user, user:*]
+
+# A brand under a customer; the natural place for brand-specific policy (RQ-006).
+type brand
+  relations
+    define parent_customer: [customer]
+    define credits_blocked: [user, user:*]
+    # Policy FLAG (a wildcard tuple, not a person): this brand does not let
+    # assistant managers request credits. Keeps customization to a governed,
+    # named switch instead of a new persona per customer (avoids persona sprawl).
+    define assistant_manager_credits_restricted: [user:*]
+
+# Customer-managed or legacy grouping of stores (e.g. a district / region).
+# A store can belong to several groups, which is how legacy groupings map in.
+type group
+  relations
+    define parent_customer: [customer]
+    define district_manager: [user]
+
+type store
+  relations
+    # --- structure (parent tuples; written by the CDH sync / bulk load) ------
+    define parent_customer: [customer]
+    define parent_brand: [brand]
+    define parent_group: [group]
+
+    # --- direct persona assignments at store scope (CDH user->store) ---------
+    define associate: [user]
+    define shift_lead: [user]
+    define assistant_manager: [user]
+    define general_manager: [user]
+
+    # --- time-boxed delegated credits access (RQ-003) ------------------------
+    # The condition is evaluated at check time; after expiry the tuple is inert
+    # even if cleanup is late. Grant context (grant_time/grant_duration) is stored
+    # in the tuple, current_time is supplied by the caller.
+    define delegate: [user with not_expired]
+
+    # --- restrictions (restriction wins) -------------------------------------
+    define credits_blocked: [user, user:*]
+    define is_blocked: credits_blocked or credits_blocked from parent_brand or credits_blocked from parent_customer
+    define asst_mgr_restricted: assistant_manager_credits_restricted from parent_brand
+
+    # --- persona catalog -> capabilities ------------------------------------
+    # Assistant managers lose credit eligibility when the brand restricts them.
+    define credit_eligible_assistant_manager: assistant_manager but not asst_mgr_restricted
+    define credit_persona: general_manager or credit_eligible_assistant_manager or district_manager from parent_group or corporate from parent_customer
+
+    # Delivery visibility is deliberately WIDER than credit rights (A-005).
+    define can_view_delivery: associate or shift_lead or assistant_manager or general_manager or district_manager from parent_group or corporate from parent_customer or delegate
+
+    # THE credits permission (MVP = "manage" only, RQ-002). Persona OR a live
+    # delegation, but never when blocked.
+    define can_manage_credits: (credit_persona or delegate) but not is_blocked
+
+    # Who may administer access here. Delegates and associates are excluded so
+    # delegation cannot chain (privilege-escalation guard).
+    define can_administer_access: general_manager or district_manager from parent_group or corporate from parent_customer
+
+    # Grant guard: an admin may only hand out a capability they themselves hold
+    # in this scope ("grant only what you have", RQ-003).
+    define can_grant_credits: can_administer_access and can_manage_credits
+
+# An individual credit request (per-resource decisions, e.g. "see my own").
+type credit_request
+  relations
+    define parent_store: [store]
+    define requester: [user]
+    # Requesters keep read access to their own request; managers of the store
+    # see all of them. Neither implies the right to create new ones.
+    define can_view: requester or can_manage_credits from parent_store
+
+# Expiring delegation: valid while now < grant_time + grant_duration.
+condition not_expired(current_time: timestamp, grant_time: timestamp, grant_duration: duration) {
+  current_time < grant_time + grant_duration
+}

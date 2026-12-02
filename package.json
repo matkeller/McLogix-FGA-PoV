@@ -1,0 +1,32 @@
+{
+  "name": "mclane360-fga-pov",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "start": "next start -p 3100",
+    "model:test": "fga model test --tests fga/tests.fga.yaml",
+    "model:validate": "fga model validate --file fga/model.fga",
+    "fga:setup": "tsx scripts/setup-fga.ts",
+    "fga:bulk-load": "tsx scripts/bulk-load.ts",
+    "test": "vitest run",
+    "hooks:install": "mkdir -p .git/hooks && cp scripts/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit"
+  },
+  "dependencies": {
+    "@openfga/sdk": "^0.9.8",
+    "@openfga/syntax-transformer": "^0.2.3",
+    "mermaid": "^12.3.0",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

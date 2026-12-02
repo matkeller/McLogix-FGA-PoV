@@ -1,0 +1,13 @@
+# --- secrets: never commit (see README "Secret safety") ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# --- build/deps ---
+node_modules/
+.next/
+out/
+coverage/
+*.log
+.DS_Store
